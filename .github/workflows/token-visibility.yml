@@ -1,0 +1,81 @@
+name: Disposable protection read probe
+on:
+  pull_request:
+    branches: [main]
+    types: [opened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  probe:
+    if: >-
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      (github.event.repository.name == 'factorylight-pilot-a' ||
+       github.event.repository.name == 'factorylight-pilot-b')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check effective rules and review visibility without checkout
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          failed=0
+          check() {
+            local label=$1 filter=$2 status=PASS
+            shift 2
+            if ! gh api "$@" 2>/dev/null | jq -e --arg base "$BASE" --arg head "$HEAD" \
+              --arg id "$GITHUB_REPOSITORY_ID" "$filter" >/dev/null 2>&1; then
+              status=FAIL
+              failed=1
+            fi
+            printf '%s: %s\n\n' "$label" "$status" >> "$GITHUB_STEP_SUMMARY"
+          }
+          check 'REST active branch rules (expect none)' '. == []' \
+            "repos/$GITHUB_REPOSITORY/rules/branches/main?per_page=100&page=1"
+          repo=(-f owner="$GITHUB_REPOSITORY_OWNER" -f name="${GITHUB_REPOSITORY#*/}")
+          # Keep jq and GraphQL variables literal for their interpreters.
+          # shellcheck disable=SC2016
+          check 'GraphQL exact protection, app bindings and empty bypass lists' '
+            def empty_list: .totalCount == 0 and .nodes == [] and .pageInfo.hasNextPage == false;
+            (has("errors") | not) and (.data.repository |
+              (.databaseId | tostring) == $id and .owner.__typename == "User" and (.ref |
+              .name == "main" and .prefix == "refs/heads/" and .target.oid == $base and
+              (.branchProtectionRule |
+                (.id | type == "string" and length > 0) and .pattern == "main" and
+                .isAdminEnforced == true and .allowsForcePushes == false and .allowsDeletions == false and
+                .requiresConversationResolution == true and .requiresStatusChecks == true and
+                .requiresStrictStatusChecks == true and .requiresApprovingReviews == true and
+                (.requiredApprovingReviewCount | type == "number") and
+                ([.dismissesStaleReviews,.requiresCodeOwnerReviews,.requireLastPushApproval] | all(type == "boolean")) and
+                (.bypassPullRequestAllowances | empty_list) and (.bypassForcePushAllowances | empty_list) and
+                (.requiredStatusCheckContexts | sort) == ([.requiredStatusChecks[].context] | sort) and
+                all(.requiredStatusChecks[]; .app.databaseId | type == "number" and . > 0) and
+                any(.requiredStatusChecks[]; .context == "verify / FactoryLight acceptance" and .app.databaseId == 15368)
+              )))' graphql "${repo[@]}" -f ref=refs/heads/main -f query='query($owner:String!,$name:String!,$ref:String!){
+              repository(owner:$owner,name:$name){databaseId owner{__typename}
+                ref(qualifiedName:$ref){name prefix target{oid} branchProtectionRule{
+                  id pattern isAdminEnforced allowsForcePushes allowsDeletions
+                  requiresConversationResolution requiresStatusChecks requiresStrictStatusChecks
+                  requiredStatusCheckContexts requiredStatusChecks{context app{databaseId}}
+                  requiresApprovingReviews requiredApprovingReviewCount dismissesStaleReviews
+                  requiresCodeOwnerReviews requireLastPushApproval
+                  bypassPullRequestAllowances(first:1){totalCount nodes{id} pageInfo{hasNextPage}}
+                  bypassForcePushAllowances(first:1){totalCount nodes{id} pageInfo{hasNextPage}}
+                }}}}'
+          # shellcheck disable=SC2016
+          check 'GraphQL PR review decision and threads' '
+            (has("errors") | not) and (.data.repository | (.databaseId | tostring) == $id and
+              (.pullRequest | .headRefOid == $head and .baseRefOid == $base and has("reviewDecision") and
+                .reviewThreads.pageInfo.hasNextPage == false and (.reviewThreads.nodes | type == "array") and
+                all(.reviewThreads.nodes[]; .isResolved | type == "boolean")))' \
+            graphql "${repo[@]}" -F n="$PR" -f query='query($owner:String!,$name:String!,$n:Int!){
+              repository(owner:$owner,name:$name){databaseId pullRequest(number:$n){
+              headRefOid baseRefOid reviewDecision reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}}}}'
+          exit "$failed"
