@@ -1,0 +1,81 @@
+name: Trusted protection read probe
+on: workflow_dispatch
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: read
+
+jobs:
+  probe:
+    if: >-
+      github.repository == 'hobrian3/factorylight-pilot-a' &&
+      github.repository_id == '1520138837' &&
+      github.event.repository.default_branch == 'main' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read main protection and synthetic PR 5 metadata only
+        shell: python
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          import http.client, json, os
+
+          def check(label, query, test):
+              status, result = 'none', 'transport-or-format-error'
+              try:
+                  api = http.client.HTTPSConnection('api.github.com', timeout=10)
+                  path = '/graphql' if query else '/repos/hobrian3/factorylight-pilot-a/rules/branches/main'
+                  api.request('POST' if query else 'GET', path, json.dumps({'query': query}) if query else None,
+                              {'Authorization': 'Bearer ' + os.environ['JOB_TOKEN'],
+                               'User-Agent': 'pilot-a-read-probe', 'Content-Type': 'application/json'})
+                  response = api.getresponse()
+                  status = response.status
+                  data = json.load(response)
+                  if query and 'errors' in data:
+                      known = ('FORBIDDEN', 'NOT_FOUND', 'UNAUTHORIZED', 'RATE_LIMITED')
+                      result = 'graphql:' + ','.join(sorted({e['type'] if e.get('type') in known else 'OTHER'
+                                                          for e in data['errors']}))
+                  elif status == 200:
+                      result = 'missing-or-unexpected'
+                      if test(data['data']['repository'] if query else data):
+                          result = 'PASS'
+                  else:
+                      result = 'http-error'
+              except Exception:
+                  pass  # Never print exceptions, response data or headers.
+              print(f'{label}: HTTP {status} {result}')
+              return result == 'PASS'
+
+          prefix = 'query {repository(owner:"hobrian3", name:"factorylight-pilot-a"){'
+          ref = 'ref(qualifiedName:"refs/heads/main"){target{oid} branchProtectionRule{'
+          results = [check('active rules', None, lambda rules: rules == [])]
+          fields = {
+              'classic rule': ('id pattern', lambda r: r['id'] == 'BPR_kwDOWpt6Vc4FR1yd' and r['pattern'] == 'main'),
+              'required checks': ('requiredStatusChecks{context app{databaseId}}', lambda r:
+                  sorted((c['context'], c['app']['databaseId']) for c in r['requiredStatusChecks']) ==
+                  [('Application CI', 15368), ('verify / FactoryLight acceptance', 15368)]),
+              'policy': ('''isAdminEnforced allowsForcePushes allowsDeletions requiresConversationResolution
+                  requiresStatusChecks requiresStrictStatusChecks requiresApprovingReviews requiredApprovingReviewCount
+                  dismissesStaleReviews requiresCodeOwnerReviews requireLastPushApproval''', lambda r: r == dict(
+                  isAdminEnforced=True, allowsForcePushes=False, allowsDeletions=False, requiresConversationResolution=True,
+                  requiresStatusChecks=True, requiresStrictStatusChecks=True, requiresApprovingReviews=True,
+                  requiredApprovingReviewCount=0, dismissesStaleReviews=False, requiresCodeOwnerReviews=False,
+                  requireLastPushApproval=False)),
+          }
+          for key in ('bypassPullRequestAllowances', 'bypassForcePushAllowances'):
+              fields[key] = (key + '(first:1){totalCount nodes{id} pageInfo{hasNextPage}}', lambda r, k=key:
+                             r[k] == {'totalCount': 0, 'nodes': [], 'pageInfo': {'hasNextPage': False}})
+          for label, (selection, test) in fields.items():
+              results.append(check(label, prefix + ref + selection + '}}}}', lambda repo:
+                  repo['ref']['target']['oid'] == os.environ['GITHUB_SHA'] and test(repo['ref']['branchProtectionRule'])))
+          results.append(check('review visibility', prefix + '''pullRequest(number:5){headRefOid reviewDecision
+              reviewThreads(first:100){nodes{isResolved} pageInfo{hasNextPage}}}}}''', lambda repo:
+              (pr := repo['pullRequest'])['headRefOid'] == 'cfc13d75ae74979103b49dc8ebeb54eedf23bd2e' and
+              'reviewDecision' in pr and pr['reviewThreads']['pageInfo']['hasNextPage'] is False and
+              all(type(t['isResolved']) is bool for t in pr['reviewThreads']['nodes'])))
+          raise SystemExit(0 if all(results) else 1)
