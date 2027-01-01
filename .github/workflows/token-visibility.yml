@@ -2,9 +2,13 @@ name: Disposable protection read probe
 on:
   pull_request:
     branches: [main]
-    types: [opened]
+    types: [opened, synchronize]
 
 permissions:
+  actions: read
+  checks: read
+  issues: read
+  statuses: read
   contents: read
   pull-requests: read
 
@@ -35,11 +39,17 @@ jobs:
               status=FAIL
               failed=1
             fi
-            printf '%s: %s\n\n' "$label" "$status" >> "$GITHUB_STEP_SUMMARY"
+            printf '%s: %s\n\n' "$label" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
           }
           check 'REST active branch rules (expect none)' '. == []' \
             "repos/$GITHUB_REPOSITORY/rules/branches/main?per_page=100&page=1"
           repo=(-f owner="$GITHUB_REPOSITORY_OWNER" -f name="${GITHUB_REPOSITORY#*/}")
+          # Test field visibility separately from policy semantics.
+          # shellcheck disable=SC2016
+          for field in 'id' 'requiredStatusChecks{context app{databaseId}}' 'bypassPullRequestAllowances(first:1){totalCount}' 'bypassForcePushAllowances(first:1){totalCount}'; do
+            check "Visible $field" '(has("errors") | not) and (.data.repository.ref.branchProtectionRule != null)' \
+              graphql "${repo[@]}" -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){ref(qualifiedName:"refs/heads/main"){branchProtectionRule{'"$field"'}}}}'
+          done
           # Keep jq and GraphQL variables literal for their interpreters.
           # shellcheck disable=SC2016
           check 'GraphQL exact protection, app bindings and empty bypass lists' '
