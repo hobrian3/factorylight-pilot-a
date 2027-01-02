@@ -1,5 +1,5 @@
 version = 3
-mode = "report"
+mode = "merge"
 base = "main"
 factorylight_sha = "ed6d53290c2056a6e6fdadaf172d3b7ac3ffefc3"
 auto_paths = ["src/shipping.py"]
