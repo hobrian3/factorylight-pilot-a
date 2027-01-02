@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Compare the isolated empty-list fixture, never authorize a merge
+      - name: Compare isolated empty and nonempty fixtures, never authorize a merge
         shell: python
         env:
           JOB_TOKEN: ${{ github.token }}
@@ -63,15 +63,16 @@ jobs:
                   return 'hidden-or-invalid'
               return 'nonempty' if actors else 'empty-observed'
 
-          def graph(data):
+          def graph(data, expected):
               node = data['data']['node']
-              if node['databaseId'] != 31075767 or node['enforcement'] != 'ACTIVE':
+              if node['databaseId'] != expected or node['enforcement'] != 'ACTIVE':
                   return 'unexpected-rule'
               actors = node.get('bypassActors')
               if not isinstance(actors, dict) or type(actors.get('totalCount')) is not int:
                   return 'hidden-or-invalid'
-              if actors['totalCount'] > 0:
-                  return 'nonempty'
+              if (actors['totalCount'] == 1 and actors['pageInfo']['hasNextPage'] is False
+                  and actors['nodes'] == [{'__typename': 'RepositoryRulesetBypassActor'}]):
+                  return 'one-observed'
               if (actors['totalCount'] == 0 and actors.get('nodes') == []
                   and actors['pageInfo']['hasNextPage'] is False):
                   return 'empty-observed'
@@ -82,8 +83,10 @@ jobs:
                   bypassActors(first:1){totalCount nodes{__typename} pageInfo{hasNextPage}}}}}'''
           rules = read('rules/branches/factorylight-ruleset-proof', active)
           details = read('rulesets/31075767', rest)
-          connection = read(None, graph, query)
-          print('Active rules:', rules, '| REST bypass:', details, '| GraphQL bypass:', connection)
-          print('Diagnostic only. Empty observations do not prove bypass visibility. No merge authority.')
-          if rules != 'strict-match' or details != 'empty-observed' or connection != 'empty-observed':
+          control = query.replace('RRS_lACqUmVwb3NpdG9yec5am3pVzgHaLbc', 'RRS_lACqUmVwb3NpdG9yec5am3pVzgHaPkY')
+          connection = read(None, lambda d: graph(d, 31075767), query)
+          positive = read(None, lambda d: graph(d, 31080006), control)
+          print('Active rules:', rules, '| REST bypass:', details, '| GraphQL empty:', connection, '| GraphQL control:', positive)
+          print('Diagnostic only. No merge authority.')
+          if rules != 'strict-match' or connection != 'empty-observed' or positive != 'one-observed':
               raise SystemExit(1)
