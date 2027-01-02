@@ -2,7 +2,7 @@ import json
 import sys
 
 
-def fee(total: float):
+def fee(total: float) -> int:
     return 0 if total >= 50 else 5
 
 
