@@ -25,9 +25,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - id: reconcile
-        uses: hobrian3/factorylight/.github/actions/reconcile@ed6d53290c2056a6e6fdadaf172d3b7ac3ffefc3
+        uses: hobrian3/factorylight/.github/actions/reconcile@e894d9280a47dc7c265a381865ce4b1ab5d5383a
         with:
-          pin: 'ed6d53290c2056a6e6fdadaf172d3b7ac3ffefc3'
+          pin: 'e894d9280a47dc7c265a381865ce4b1ab5d5383a'
           mode: report
           builtin: 'true'
           token: ${{ github.token }}
@@ -45,9 +45,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - id: reconcile
-        uses: hobrian3/factorylight/.github/actions/reconcile@ed6d53290c2056a6e6fdadaf172d3b7ac3ffefc3
+        uses: hobrian3/factorylight/.github/actions/reconcile@e894d9280a47dc7c265a381865ce4b1ab5d5383a
         with:
-          pin: 'ed6d53290c2056a6e6fdadaf172d3b7ac3ffefc3'
+          pin: 'e894d9280a47dc7c265a381865ce4b1ab5d5383a'
           mode: ${{ vars.FACTORYLIGHT_MODE }}
           builtin: 'true'
           token: ${{ github.token }}
