@@ -1,0 +1,89 @@
+name: Pilot A ruleset visibility
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: >-
+      github.repository == 'hobrian3/factorylight-pilot-a' &&
+      github.repository_id == '1520138837' &&
+      github.event.repository.default_branch == 'main' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Compare the isolated empty-list fixture, never authorize a merge
+        shell: python
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          import http.client, json, os
+
+          def read(path, classify, query=None):
+              try:
+                  conn = http.client.HTTPSConnection('api.github.com', timeout=10)
+                  headers = {'Authorization': 'Bearer ' + os.environ['JOB_TOKEN'],
+                             'User-Agent': 'pilot-a-ruleset-probe', 'Content-Type': 'application/json'}
+                  if query:
+                      conn.request('POST', '/graphql', json.dumps({'query': query}), headers)
+                  else:
+                      conn.request('GET', '/repos/hobrian3/factorylight-pilot-a/' + path, headers=headers)
+                  response = conn.getresponse()
+                  if response.status != 200:
+                      return 'access-denied' if response.status in (401, 403) else 'http-error'
+                  data = json.load(response)
+                  if query and 'errors' in data:
+                      return 'graphql-error'
+                  return classify(data)
+              except Exception:
+                  return 'invalid-or-unavailable'
+
+          def active(rows):
+              if len(rows) != 1:
+                  return 'unexpected-rules'
+              rule = rows[0]
+              params = rule['parameters']
+              if (rule['ruleset_id'] == 31075767 and rule['type'] == 'required_status_checks'
+                  and rule['ruleset_source_type'] == 'Repository'
+                  and rule['ruleset_source'] == 'hobrian3/factorylight-pilot-a'
+                  and params['strict_required_status_checks_policy'] is True
+                  and params['do_not_enforce_on_create'] is False
+                  and sorted((c['context'], c['integration_id']) for c in params['required_status_checks']) ==
+                      [('Application CI', 15368), ('verify / FactoryLight acceptance', 15368)]):
+                  return 'strict-match'
+              return 'unexpected-rules'
+
+          def rest(rule):
+              if (rule['id'] != 31075767 or rule['enforcement'] != 'active' or rule['target'] != 'branch'
+                  or rule['source'] != 'hobrian3/factorylight-pilot-a'
+                  or rule['conditions'] != {'ref_name': {'include': ['refs/heads/factorylight-ruleset-proof'], 'exclude': []}}):
+                  return 'unexpected-rule'
+              actors = rule.get('bypass_actors')
+              if not isinstance(actors, list):
+                  return 'hidden-or-invalid'
+              return 'nonempty' if actors else 'empty-observed'
+
+          def graph(data):
+              node = data['data']['node']
+              if node['databaseId'] != 31075767 or node['enforcement'] != 'ACTIVE':
+                  return 'unexpected-rule'
+              actors = node.get('bypassActors')
+              if not isinstance(actors, dict) or type(actors.get('totalCount')) is not int:
+                  return 'hidden-or-invalid'
+              if actors['totalCount'] > 0:
+                  return 'nonempty'
+              if (actors['totalCount'] == 0 and actors.get('nodes') == []
+                  and actors['pageInfo']['hasNextPage'] is False):
+                  return 'empty-observed'
+              return 'incomplete'
+
+          query = '''query {node(id:"RRS_lACqUmVwb3NpdG9yec5am3pVzgHaLbc") {
+              ... on RepositoryRuleset {databaseId enforcement
+                  bypassActors(first:1){totalCount nodes{__typename} pageInfo{hasNextPage}}}}}'''
+          rules = read('rules/branches/factorylight-ruleset-proof', active)
+          details = read('rulesets/31075767', rest)
+          connection = read(None, graph, query)
+          print('Active rules:', rules, '| REST bypass:', details, '| GraphQL bypass:', connection)
+          print('Diagnostic only. Empty observations do not prove bypass visibility. No merge authority.')
+          if rules != 'strict-match' or details != 'empty-observed' or connection != 'empty-observed':
+              raise SystemExit(1)
