@@ -68,13 +68,18 @@ jobs:
               if node['databaseId'] != expected or node['enforcement'] != 'ACTIVE':
                   return 'unexpected-rule'
               actors = node.get('bypassActors')
-              if not isinstance(actors, dict) or type(actors.get('totalCount')) is not int:
+              if not isinstance(actors, dict):
                   return 'hidden-or-invalid'
-              if (actors['totalCount'] == 1 and actors['pageInfo']['hasNextPage'] is False
-                  and actors['nodes'] == [{'__typename': 'RepositoryRulesetBypassActor'}]):
+              total, nodes, page = actors.get('totalCount'), actors.get('nodes'), actors.get('pageInfo')
+              more = page.get('hasNextPage') if isinstance(page, dict) else None
+              print('Rule', expected, 'totalCount:', total if type(total) is int else 'unknown',
+                    'nodeCount:', len(nodes) if isinstance(nodes, list) else 'unknown',
+                    'hasNextPage:', more if type(more) is bool else 'unknown')
+              if type(total) is not int or more is not False:
+                  return 'incomplete'
+              if total == 1 and nodes == [{'__typename': 'RepositoryRulesetBypassActor'}]:
                   return 'one-observed'
-              if (actors['totalCount'] == 0 and actors.get('nodes') == []
-                  and actors['pageInfo']['hasNextPage'] is False):
+              if total == 0 and nodes == []:
                   return 'empty-observed'
               return 'incomplete'
 
